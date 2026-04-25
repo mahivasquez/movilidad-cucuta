@@ -1,36 +1,35 @@
 import React, { useState } from "react";
-import { View, TextInput, Button, Text, StyleSheet, Alert, TouchableOpacity } from "react-native";
-import { signInWithEmailAndPassword } from "firebase/auth";
-import { auth, db } from "../../src/services/firebase";
-import { doc, getDoc } from "firebase/firestore";
+import {
+  View, TextInput, Button, Text,
+  StyleSheet, Alert, TouchableOpacity,
+} from "react-native";
 import { useRouter } from "expo-router";
 
+// ✅ Solo este import de lógica — adiós firebase/auth y firebase/firestore
+import { authService } from "../../src/di/container";
+
 export default function LoginScreen() {
-  const router = useRouter();
-  const [email, setEmail] = useState("");
+  const router             = useRouter();
+  const [email,    setEmail]    = useState("");
   const [password, setPassword] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading,  setLoading]  = useState(false);
 
   const handleLogin = async () => {
     if (!email || !password) {
       Alert.alert("Error", "Completa todos los campos");
       return;
     }
-
     try {
       setLoading(true);
-      const userCredential = await signInWithEmailAndPassword(auth, email, password);
-      const user = userCredential.user;
 
-      const userDoc = await getDoc(doc(db, "users", user.uid));
-      if (!userDoc.exists()) {
-        Alert.alert("Error", "Usuario no encontrado en la base de datos");
-        return;
-      }
+      // Antes: signInWithEmailAndPassword(auth, email, password)
+      //        + getDoc(doc(db, "users", user.uid)) para leer el rol
+      // Ahora: una sola línea, el caso de uso hace todo eso internamente
+      const usuario = await authService.iniciarSesion(email, password);
 
-      const data = userDoc.data();
-
-      if (data.role === "admin") {
+      // Antes: if (data.role === "admin")
+      // Ahora: método del modelo Usuario
+      if (usuario.esAdmin()) {
         Alert.alert("Bienvenido administrador");
         router.push("/admin/dashboard");
       } else {
@@ -52,6 +51,7 @@ export default function LoginScreen() {
         value={email}
         onChangeText={setEmail}
         autoCapitalize="none"
+        keyboardType="email-address"
       />
       <TextInput
         placeholder="Contraseña"
@@ -60,8 +60,10 @@ export default function LoginScreen() {
         value={password}
         onChangeText={setPassword}
       />
-      <Button title={loading ? "Ingresando..." : "Iniciar sesión"} onPress={handleLogin} />
-      
+      <Button
+        title={loading ? "Ingresando..." : "Iniciar sesión"}
+        onPress={handleLogin}
+      />
       <TouchableOpacity onPress={() => router.push("/register")}>
         <Text style={styles.link}>¿No tienes cuenta? Regístrate</Text>
       </TouchableOpacity>
@@ -71,7 +73,7 @@ export default function LoginScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, justifyContent: "center", padding: 20, backgroundColor: "#f8f9fa" },
-  title: { fontSize: 24, fontWeight: "bold", textAlign: "center", marginBottom: 20 },
-  input: { borderWidth: 1, borderColor: "#ccc", borderRadius: 8, padding: 10, marginVertical: 8 },
-  link: { color: "#007AFF", marginTop: 15, textAlign: "center" },
+  title:     { fontSize: 24, fontWeight: "bold", textAlign: "center", marginBottom: 20 },
+  input:     { borderWidth: 1, borderColor: "#ccc", borderRadius: 8, padding: 10, marginVertical: 8 },
+  link:      { color: "#007AFF", marginTop: 15, textAlign: "center" },
 });

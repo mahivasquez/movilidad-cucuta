@@ -1,79 +1,92 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, Alert } from "react-native";
+import {
+  View, Text, StyleSheet, TouchableOpacity,
+  TextInput, Alert, ActivityIndicator,
+} from "react-native";
 import MapView, { Marker, Polyline } from "react-native-maps";
 import * as Location from "expo-location";
-import { addDoc, collection } from "firebase/firestore";
-import { db, auth } from "../../src/services/firebase";
 import { useRouter } from "expo-router";
 
-const types = [
-  { key: "obra", label: "🚧 Obra" },
-  { key: "accidente", label: "❗ Accidente" },
-  { key: "evento", label: "🎉 Evento" },
-  { key: "emergencia", label: "⚠️ Emergencia" },
-];
+// ✅ Solo estos imports de lógica
+import { cierreService, authService } from "../../src/di/container";
+import { crearCierreOficialDTO }      from "../../src/application/dto/CierreDTO";
+import { Cierre } from "../../src/domain/models/Cierre";
 
 export default function CreateClosure() {
-  const router = useRouter();
-  const isAdmin = auth.currentUser?.email === "admin@tudominio.com";
+  const router                          = useRouter();
+  const [location,    setLocation]      = useState(null);
+  const [startPoint,  setStartPoint]    = useState(null);
+  const [endPoint,    setEndPoint]      = useState(null);
+  const [tipo,        setTipo]          = useState("obra");
+  const [descripcion, setDescripcion]   = useState("");
+  const [usuario,     setUsuario]       = useState(null);
+  const [loading,     setLoading]       = useState(true);
 
-  const [location, setLocation] = useState(null);
-  const [startPoint, setStartPoint] = useState(null);
-  const [endPoint, setEndPoint] = useState(null);
-  const [type, setType] = useState("obra");
-  const [description, setDescription] = useState("");
+  // ── Cargar usuario y verificar rol ───────────────────────
+  // Antes: const isAdmin = auth.currentUser?.email === "admin@tudominio.com"
+  // Ahora: objeto Usuario con método esAdmin()
+  useEffect(() => {
+    const unsub = authService.escucharCambiosDeAuth((u) => {
+      setUsuario(u);
+      setLoading(false);
+    });
+    return unsub;
+  }, []);
 
+  // ── Ubicación ─────────────────────────────────────────────
   useEffect(() => {
     (async () => {
-      let { status } = await Location.requestForegroundPermissionsAsync();
+      const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
         Alert.alert("Permiso requerido", "Activa la ubicación.");
         return;
       }
-      let loc = await Location.getCurrentPositionAsync({});
+      const loc = await Location.getCurrentPositionAsync({});
       setLocation(loc.coords);
     })();
   }, []);
 
-  if (!isAdmin) return <Text>No autorizado</Text>;
-  if (!location) return null;
-
+  // ── Selección de puntos en el mapa ────────────────────────
   const handleMapPress = (e) => {
     const coord = e.nativeEvent.coordinate;
-
-    if (!startPoint) setStartPoint(coord);
-    else if (!endPoint) setEndPoint(coord);
+    if (!startPoint)      setStartPoint(coord);
+    else if (!endPoint)   setEndPoint(coord);
     else {
+      // Reinicia si ya tenía los dos puntos
       setStartPoint(coord);
       setEndPoint(null);
     }
   };
 
+  // ── Guardar cierre ────────────────────────────────────────
+  // Antes: addDoc(collection(db, "reports"), { ...datos }) directo
+  // Ahora: cierreService.crearCierreOficial(dto)
+  // Las validaciones las hace CierreUseCase y lanza DomainException
   const saveClosure = async () => {
-    if (!startPoint || !endPoint) {
-      Alert.alert("Error", "Selecciona inicio y fin del cierre");
-      return;
+    try {
+      const dto = crearCierreOficialDTO({
+        tipo,
+        descripcion,
+        startPoint,
+        endPoint,
+      });
+      await cierreService.crearCierreOficial(dto);
+      Alert.alert("✅ Cierre oficial creado");
+      router.back();
+    } catch (error) {
+      // PuntosDeRutaRequeridosException o DescripcionRequeridaException
+      Alert.alert("Error", error.message);
     }
-    if (!description) {
-      Alert.alert("Error", "Agrega una descripción");
-      return;
-    }
-
-    await addDoc(collection(db, "reports"), {
-      type,
-      description,
-      startLat: startPoint.latitude,
-      startLng: startPoint.longitude,
-      endLat: endPoint.latitude,
-      endLng: endPoint.longitude,
-      createdByAdmin: true,
-      status: "approved",
-      createdAt: new Date(),
-    });
-
-    Alert.alert("✅ Cierre oficial creado");
-    router.back();
   };
+
+  // ── Guards ────────────────────────────────────────────────
+  if (loading)              return <ActivityIndicator style={{ flex: 1 }} />;
+  if (!location)            return <ActivityIndicator style={{ flex: 1 }} />;
+  if (!usuario?.esAdmin())  return (
+    <View style={styles.centrado}>
+      <Text style={styles.sinPermiso}>🚫 No autorizado</Text>
+    </View>
+  );
 
   return (
     <View style={{ flex: 1 }}>
@@ -81,41 +94,54 @@ export default function CreateClosure() {
         style={{ flex: 1 }}
         onPress={handleMapPress}
         initialRegion={{
-          latitude: location.latitude,
-          longitude: location.longitude,
-          latitudeDelta: 0.01,
+          latitude:       location.latitude,
+          longitude:      location.longitude,
+          latitudeDelta:  0.01,
           longitudeDelta: 0.01,
         }}
       >
-        {startPoint && <Marker coordinate={startPoint} />}
-        {endPoint && <Marker coordinate={endPoint} />}
+        {startPoint && <Marker coordinate={startPoint} pinColor="green" />}
+        {endPoint   && <Marker coordinate={endPoint}   pinColor="red"   />}
         {startPoint && endPoint && (
           <Polyline
             coordinates={[startPoint, endPoint]}
             strokeWidth={6}
-            strokeColor="orange"
+            strokeColor={Cierre.COLORES[tipo] || "orange"} // ← del modelo
           />
         )}
       </MapView>
 
       <View style={styles.bottomPanel}>
+
+        {/* Instrucción dinámica */}
+        <Text style={styles.instruccion}>
+          {!startPoint
+            ? "📍 Toca el mapa para marcar el inicio del cierre"
+            : !endPoint
+            ? "📍 Toca el mapa para marcar el fin del cierre"
+            : "✅ Ruta marcada — puedes guardar o tocar el mapa para reiniciar"}
+        </Text>
+
+        {/* Selector de tipo */}
         <Text style={styles.label}>Tipo de cierre:</Text>
         <View style={styles.typeRow}>
-          {types.map((t) => (
+          {Cierre.TIPOS.map((t) => (  // ← Cierre.TIPOS del modelo, antes array hardcodeado
             <TouchableOpacity
-              key={t.key}
-              onPress={() => setType(t.key)}
-              style={[styles.typeButton, type === t.key && styles.typeButtonActive]}
+              key={t}
+              onPress={() => setTipo(t)}
+              style={[styles.typeButton, tipo === t && styles.typeButtonActive]}
             >
-              <Text style={styles.typeText}>{t.label}</Text>
+              <Text style={[styles.typeText, tipo === t && styles.typeTextActive]}>
+                {Cierre.ICONOS[t]} {t}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>
 
         <TextInput
           placeholder="Descripción del cierre..."
-          value={description}
-          onChangeText={setDescription}
+          value={descripcion}
+          onChangeText={setDescripcion}
           style={styles.input}
         />
 
@@ -126,44 +152,26 @@ export default function CreateClosure() {
         <TouchableOpacity style={styles.cancelBtn} onPress={() => router.back()}>
           <Text style={styles.cancelText}>Cancelar</Text>
         </TouchableOpacity>
+
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bottomPanel: {
-    backgroundColor: "#fff",
-    padding: 10,
-  },
-  label: { fontWeight: "bold", marginBottom: 5 },
-  typeRow: { flexDirection: "row", flexWrap: "wrap" },
-  typeButton: {
-    padding: 6,
-    borderRadius: 6,
-    backgroundColor: "#ddd",
-    margin: 4,
-  },
-  typeButtonActive: { backgroundColor: "#007AFF" },
-  typeText: { color: "#000" },
-  input: {
-    borderWidth: 1,
-    padding: 8,
-    marginTop: 8,
-    borderRadius: 6,
-  },
-  saveBtn: {
-    backgroundColor: "#28A745",
-    padding: 12,
-    borderRadius: 6,
-    marginTop: 10,
-  },
-  saveText: { textAlign: "center", color: "#fff", fontWeight: "bold" },
-  cancelBtn: {
-    backgroundColor: "#ccc",
-    padding: 8,
-    borderRadius: 6,
-    marginTop: 6,
-  },
-  cancelText: { textAlign: "center" },
+  centrado:        { flex: 1, justifyContent: "center", alignItems: "center" },
+  sinPermiso:      { fontSize: 16, color: "#FF3B30" },
+  bottomPanel:     { backgroundColor: "#fff", padding: 10 },
+  instruccion:     { fontSize: 13, color: "#555", marginBottom: 8, textAlign: "center" },
+  label:           { fontWeight: "bold", marginBottom: 5 },
+  typeRow:         { flexDirection: "row", flexWrap: "wrap" },
+  typeButton:      { padding: 6, borderRadius: 6, backgroundColor: "#ddd", margin: 4 },
+  typeButtonActive:{ backgroundColor: "#007AFF" },
+  typeText:        { color: "#000" },
+  typeTextActive:  { color: "#fff", fontWeight: "bold" },
+  input:           { borderWidth: 1, padding: 8, marginTop: 8, borderRadius: 6 },
+  saveBtn:         { backgroundColor: "#28A745", padding: 12, borderRadius: 6, marginTop: 10 },
+  saveText:        { textAlign: "center", color: "#fff", fontWeight: "bold" },
+  cancelBtn:       { backgroundColor: "#ccc", padding: 8, borderRadius: 6, marginTop: 6 },
+  cancelText:      { textAlign: "center" },
 });

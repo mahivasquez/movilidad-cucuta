@@ -1,19 +1,20 @@
-// 📏 Calcula la distancia entre dos coordenadas usando la fórmula Haversine
-export function getDistance(lat1, lon1, lat2, lon2) {
-  const R = 6371e3; // radio de la Tierra en metros
-  const toRad = (x) => (x * Math.PI) / 180;
+// ============================================================
+// UTILIDAD: Cálculo de distancia entre dos coordenadas
+// Fórmula de Haversine — resultado en metros
+// No depende de Firebase ni de Expo
+// ============================================================
 
-  const φ1 = toRad(lat1);
-  const φ2 = toRad(lat2);
-  const Δφ = toRad(lat2 - lat1);
-  const Δλ = toRad(lon2 - lon1);
+export function getDistance(lat1, lon1, lat2, lon2) {
+  const R    = 6371000; // Radio de la Tierra en metros
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
 
   const a =
-    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-    Math.cos(φ1) * Math.cos(φ2) *
-    Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+    Math.cos((lat2 * Math.PI) / 180) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
 
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
   return R * c; // distancia en metros
 }

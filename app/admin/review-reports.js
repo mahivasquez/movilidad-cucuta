@@ -1,33 +1,64 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, StyleSheet, FlatList, Image, TouchableOpacity, Alert, ActivityIndicator } from "react-native";
-import { collection, query, where, onSnapshot, doc, updateDoc, deleteDoc } from "firebase/firestore";
-import { db, auth } from "../../src/services/firebase";
+import {
+  View, Text, StyleSheet, FlatList, Image,
+  TouchableOpacity, Alert, ActivityIndicator,
+} from "react-native";
 import { useRouter } from "expo-router";
 
+// ✅ Solo estos imports de lógica
+import { cierreService, authService } from "../../src/di/container";
+
 export default function ReviewReports() {
-  const router = useRouter();
-  const [reports, setReports] = useState([]);
+  const router                      = useRouter();
+  const [reportes,  setReportes]    = useState([]);
+  const [usuario,   setUsuario]     = useState(null);
+  const [loading,   setLoading]     = useState(true);
 
-  const isAdmin = auth.currentUser?.email === "admin@tudominio.com";
-  if (!isAdmin) return <Text>No tienes permisos</Text>;
-
+  // ── Cargar usuario y verificar rol ───────────────────────
+  // Antes: const isAdmin = auth.currentUser?.email === "admin@tudominio.com"
+  // Ahora: objeto Usuario con método esAdmin()
   useEffect(() => {
-    const q = query(collection(db, "reports"), where("status", "==", "pending"));
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setReports(list);
+    const unsub = authService.escucharCambiosDeAuth((u) => {
+      setUsuario(u);
+      setLoading(false);
     });
-
-    return unsubscribe;
+    return unsub;
   }, []);
 
-  const approveReport = async (id) => {
-    await updateDoc(doc(db, "reports", id), { status: "approved" });
-    Alert.alert("✅ Reporte aprobado");
+  // ── Escuchar reportes pendientes en tiempo real ───────────
+  // Antes: onSnapshot(query(collection(db,"reports"), where("status","==","pending")))
+  // Ahora: cierreService.obtenerCierresPendientes()
+  // Nota: pendientes no necesita tiempo real, carga una vez al entrar
+  useEffect(() => {
+    const fetchPendientes = async () => {
+      try {
+        const data = await cierreService.obtenerCierresPendientes();
+        setReportes(data);
+      } catch (error) {
+        Alert.alert("Error", error.message);
+      }
+    };
+    fetchPendientes();
+  }, []);
+
+  // ── Aprobar reporte ───────────────────────────────────────
+  // Antes: updateDoc(doc(db, "reports", id), { status: "approved" })
+  // Ahora: cierreService.aprobarCierre(id)
+  const aprobarReporte = async (id) => {
+    try {
+      await cierreService.aprobarCierre(id);
+      // Quita el aprobado de la lista local sin recargar
+      setReportes((prev) => prev.filter((r) => r.id !== id));
+      Alert.alert("✅ Reporte aprobado");
+    } catch (error) {
+      Alert.alert("Error", error.message);
+    }
   };
 
-  const rejectReport = async (id) => {
+  // ── Rechazar reporte ──────────────────────────────────────
+  // Antes: deleteDoc(doc(db, "reports", id))
+  // Ahora: cierreService.rechazarCierre(id)
+  const rechazarReporte = (id) => {
     Alert.alert(
       "Rechazar reporte",
       "¿Estás seguro?",
@@ -37,44 +68,81 @@ export default function ReviewReports() {
           text: "Sí, rechazar",
           style: "destructive",
           onPress: async () => {
-            await deleteDoc(doc(db, "reports", id));
-            Alert.alert("❌ Reporte eliminado");
+            try {
+              await cierreService.rechazarCierre(id);
+              setReportes((prev) => prev.filter((r) => r.id !== id));
+              Alert.alert("❌ Reporte eliminado");
+            } catch (error) {
+              Alert.alert("Error", error.message);
+            }
           },
         },
       ]
     );
   };
 
-  if (!reports) return <ActivityIndicator style={{ flex: 1 }} />;
+  // ── Guards ────────────────────────────────────────────────
+  if (loading) return <ActivityIndicator style={{ flex: 1 }} />;
+
+  // Antes: if (!isAdmin) return <Text>No tienes permisos</Text>
+  // Ahora: método del modelo Usuario
+  if (!usuario?.esAdmin()) {
+    return (
+      <View style={styles.centrado}>
+        <Text style={styles.sinPermiso}>🚫 No tienes permisos de administrador</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
       <Text style={styles.title}>📋 Reportes pendientes</Text>
 
-      <FlatList
-        data={reports}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <View style={styles.card}>
-            <Text style={styles.desc}>{item.description}</Text>
-            <Text style={styles.sub}>Lat: {item.latitude} — Lng: {item.longitude}</Text>
+      {reportes.length === 0 ? (
+        <View style={styles.centrado}>
+          <Text style={{ color: "#888" }}>No hay reportes pendientes</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={reportes}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <View style={styles.card}>
 
-            {item.imageUrl && (
-              <Image source={{ uri: item.imageUrl }} style={styles.img} />
-            )}
+              <Text style={styles.desc}>{item.descripcion}</Text>
+              <Text style={styles.sub}>
+                Lat: {item.latitude} — Lng: {item.longitude}
+              </Text>
 
-            <View style={styles.row}>
-              <TouchableOpacity style={styles.btnSuccess} onPress={() => approveReport(item.id)}>
-                <Text style={styles.btnTxt}>✅ Aprobar</Text>
-              </TouchableOpacity>
+              {/* Antes: item.imageUrl directo del doc de Firestore */}
+              {/* Ahora: item.imageUrl del modelo Cierre             */}
+              {item.imageUrl && (
+                <Image source={{ uri: item.imageUrl }} style={styles.img} />
+              )}
 
-              <TouchableOpacity style={styles.btnDanger} onPress={() => rejectReport(item.id)}>
-                <Text style={styles.btnTxt}>❌ Rechazar</Text>
-              </TouchableOpacity>
+              {/* Fecha formateada del modelo */}
+              <Text style={styles.sub}>{item.fechaFormateada}</Text>
+
+              <View style={styles.row}>
+                <TouchableOpacity
+                  style={styles.btnSuccess}
+                  onPress={() => aprobarReporte(item.id)}
+                >
+                  <Text style={styles.btnTxt}>✅ Aprobar</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.btnDanger}
+                  onPress={() => rechazarReporte(item.id)}
+                >
+                  <Text style={styles.btnTxt}>❌ Rechazar</Text>
+                </TouchableOpacity>
+              </View>
+
             </View>
-          </View>
-        )}
-      />
+          )}
+        />
+      )}
 
       <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
         <Text style={styles.backTxt}>⬅ Volver</Text>
@@ -84,16 +152,18 @@ export default function ReviewReports() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#fff", padding: 10 },
-  title: { fontSize: 22, fontWeight: "bold", marginBottom: 10 },
-  card: { backgroundColor: "#f9f9f9", padding: 12, borderRadius: 8, marginVertical: 8, elevation: 2 },
-  desc: { fontSize: 15, fontWeight: "bold" },
-  sub: { fontSize: 13, color: "#555", marginTop: 4 },
-  img: { width: "100%", height: 120, borderRadius: 6, marginTop: 6 },
-  row: { flexDirection: "row", justifyContent: "space-between", marginTop: 10 },
+  container:  { flex: 1, backgroundColor: "#fff", padding: 10 },
+  centrado:   { flex: 1, justifyContent: "center", alignItems: "center" },
+  sinPermiso: { fontSize: 16, color: "#FF3B30", textAlign: "center" },
+  title:      { fontSize: 22, fontWeight: "bold", marginBottom: 10 },
+  card:       { backgroundColor: "#f9f9f9", padding: 12, borderRadius: 8, marginVertical: 8, elevation: 2 },
+  desc:       { fontSize: 15, fontWeight: "bold" },
+  sub:        { fontSize: 13, color: "#555", marginTop: 4 },
+  img:        { width: "100%", height: 120, borderRadius: 6, marginTop: 6 },
+  row:        { flexDirection: "row", justifyContent: "space-between", marginTop: 10 },
   btnSuccess: { backgroundColor: "green", padding: 10, borderRadius: 6, flex: 1, marginRight: 6 },
-  btnDanger: { backgroundColor: "red", padding: 10, borderRadius: 6, flex: 1, marginLeft: 6 },
-  btnTxt: { textAlign: "center", color: "#fff", fontWeight: "bold" },
-  backBtn: { marginTop: 15, padding: 12, borderWidth: 1, borderColor: "#007AFF", borderRadius: 6 },
-  backTxt: { textAlign: "center", color: "#007AFF", fontSize: 16 }
+  btnDanger:  { backgroundColor: "red", padding: 10, borderRadius: 6, flex: 1, marginLeft: 6 },
+  btnTxt:     { textAlign: "center", color: "#fff", fontWeight: "bold" },
+  backBtn:    { marginTop: 15, padding: 12, borderWidth: 1, borderColor: "#007AFF", borderRadius: 6 },
+  backTxt:    { textAlign: "center", color: "#007AFF", fontSize: 16 },
 });
